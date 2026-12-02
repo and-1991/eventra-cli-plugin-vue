@@ -68,10 +68,32 @@ export interface ParsedVueSfc {
   readonly errors: readonly string[];
 }
 
+// no real component keeps its script or template in a file this big; it stops a device or a huge file that a
+// `src` points at from being read into memory
+const MAX_SRC_BYTES = 5 * 1024 * 1024;
+
+/** Whether `file` (a real path) is the folder `root` (a real path) or something inside it. */
+function isInside(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+/**
+ * The text a `<script src>` or `<template src>` points at, or null when it is not there or must not be read.
+ * A repository decides what `src` says, so it is read only when it is a regular file of moderate size inside the
+ * project being scanned (the folder the command runs in) or inside the folder of the component itself, after
+ * links are resolved. `src="/etc/passwd"`, a link to a file outside the project and a device such as
+ * `/dev/zero` (which would fill the memory) are all treated as a file that is not there.
+ */
 function readSrcFile(sfcPath: string, src: string): string | null {
   const resolved = path.resolve(path.dirname(sfcPath), src);
   try {
-    return fs.readFileSync(resolved, "utf8");
+    const real = fs.realpathSync(resolved);
+    const roots = [process.cwd(), path.dirname(sfcPath)].map((dir) => fs.realpathSync(dir));
+    if (!roots.some((root) => isInside(root, real))) return null;
+    const stat = fs.statSync(real);
+    if (!stat.isFile() || stat.size > MAX_SRC_BYTES) return null;
+    return fs.readFileSync(real, "utf8");
   } catch {
     return null;
   }

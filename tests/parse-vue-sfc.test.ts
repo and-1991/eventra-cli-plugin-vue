@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import pkg from "../package.json";
 import { createCliPluginVue } from "../src/index";
@@ -194,6 +194,84 @@ describe("parseVueSfc", () => {
 
     expect(parsed.scripts).toHaveLength(0);
     expect(parsed.templateEvents).toHaveLength(0);
+  });
+
+  describe("src= is read only from inside the project", () => {
+    const withDirs = (run: (project: string, outside: string) => void) => {
+      const project = mkdtempSync(path.join(tmpdir(), "vue-src-project-"));
+      const outside = mkdtempSync(path.join(tmpdir(), "vue-src-outside-"));
+      try {
+        run(project, outside);
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    };
+    const parse = (project: string, src: string) =>
+      parseVueSfc(`<script src="${src}" lang="ts"></script>`, path.join(project, "A.vue"));
+
+    it("reads a file next to the component and one in a sibling folder of the project", () => {
+      withDirs((project) => {
+        writeFileSync(path.join(project, "a.ts"), 'track("beside")');
+        mkdirSync(path.join(project, "shared"));
+        writeFileSync(path.join(project, "shared", "s.ts"), 'track("sibling")');
+        mkdirSync(path.join(project, "src"));
+
+        expect(parse(project, "./a.ts").scripts[0]?.content).toContain("beside");
+        // the command runs in the project's root, which is what makes a sibling folder part of the project
+        const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+        try {
+          const nested = parseVueSfc(
+            '<script src="../shared/s.ts" lang="ts"></script>',
+            path.join(project, "src", "A.vue"),
+          );
+          expect(nested.scripts[0]?.content).toContain("sibling");
+        } finally {
+          cwd.mockRestore();
+        }
+      });
+    });
+
+    it("does not read a file outside the project and the component's folder, and says it is missing", () => {
+      withDirs((project, outside) => {
+        writeFileSync(path.join(outside, "secret.ts"), 'track("outside")');
+
+        for (const src of [path.join(outside, "secret.ts"), path.relative(project, path.join(outside, "secret.ts"))]) {
+          const parsed = parse(project, src);
+          expect(parsed.scripts).toHaveLength(0);
+          expect(parsed.missingSrc).toEqual([src]);
+        }
+      });
+    });
+
+    it("does not follow a link inside the project to a file outside it", () => {
+      withDirs((project, outside) => {
+        writeFileSync(path.join(outside, "secret.ts"), 'track("through-a-link")');
+        symlinkSync(path.join(outside, "secret.ts"), path.join(project, "link.ts"));
+
+        const parsed = parse(project, "./link.ts");
+        expect(parsed.scripts).toHaveLength(0);
+        expect(parsed.missingSrc).toEqual(["./link.ts"]);
+      });
+    });
+
+    it("does not read a device or any file that is not a regular file", () => {
+      withDirs((project) => {
+        mkdirSync(path.join(project, "dir.ts"));
+        for (const src of ["/dev/zero", "/dev/null", "./dir.ts"]) {
+          const parsed = parse(project, src);
+          expect(parsed.scripts).toHaveLength(0);
+        }
+      });
+    });
+
+    it("does not read a file larger than 5 MB", () => {
+      withDirs((project) => {
+        writeFileSync(path.join(project, "big.ts"), `track("big");\n${"// x\n".repeat(1_100_000)}`);
+
+        expect(parse(project, "./big.ts").scripts).toHaveLength(0);
+      });
+    });
   });
 
   it("returns no scripts and no template events for an empty SFC", () => {
