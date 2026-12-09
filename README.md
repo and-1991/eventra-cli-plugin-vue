@@ -2,7 +2,7 @@
 <img src="./assets/eventra-icon-animated.svg" width="120">
 </p>
 
-# Eventra CLI Plugin — Vue
+# Eventra CLI Plugin - Vue
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@eventra_dev/cli-plugin-vue"><img alt="npm version" src="https://img.shields.io/npm/v/@eventra_dev/cli-plugin-vue.svg?style=flat-square&color=blue"></a>
@@ -14,7 +14,7 @@
   <img alt="license" src="https://img.shields.io/npm/l/@eventra_dev/cli-plugin-vue?style=flat-square&color=lightgrey">
 </p>
 
-Official [**Eventra CLI**](https://www.npmjs.com/package/@eventra_dev/eventra-cli) plugin — extracts `track()` calls from Vue Single-File Components (`.vue`), so `eventra sync`/`check`/`watch` understand Vue and Nuxt code the same way they already understand plain TypeScript.
+Official [**Eventra CLI**](https://www.npmjs.com/package/@eventra_dev/eventra-cli) plugin - extracts `track()` calls from Vue Single-File Components (`.vue`), so `eventra sync`/`check`/`watch` understand Vue and Nuxt code the same way they already understand plain TypeScript.
 
 ---
 
@@ -22,7 +22,7 @@ Official [**Eventra CLI**](https://www.npmjs.com/package/@eventra_dev/eventra-cl
 
 The CLI core is framework-agnostic and only walks TypeScript and JavaScript files (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`). This plugin teaches it `.vue`: it parses each SFC with the real Vue compiler ([`@vue/compiler-sfc`](https://www.npmjs.com/package/@vue/compiler-sfc)) - not a regex - and hands the CLI a single virtual TypeScript module per file, so every existing detection rule (direct SDK calls, function wrappers, cross-file propagation, dynamic-name reporting) applies to Vue code without any Vue-specific case in the core engine.
 
-Vue and Nuxt `.vue` files are handled the same way — Nuxt pages/layouts/components are ordinary Vue SFCs. See [Nuxt](#nuxt) below for auto-import composables.
+Vue and Nuxt `.vue` files are handled the same way - Nuxt pages/layouts/components are ordinary Vue SFCs. See [Nuxt](#nuxt) below for auto-import composables.
 
 ---
 
@@ -46,7 +46,7 @@ Enable it in `eventra.json`:
 }
 ```
 
-`sync.include` does **not** need `**/*.vue` added manually — the plugin registers it via `includeGlobs`.
+`sync.include` does **not** need `**/*.vue` added manually - the plugin registers it via `includeGlobs`.
 
 ---
 
@@ -54,7 +54,7 @@ Enable it in `eventra.json`:
 
 ### `<script>` / `<script setup>`
 
-Handled exactly like a regular `.ts` file — direct SDK calls, function wrappers, variables, ternaries, cross-file propagation all apply:
+Handled exactly like a regular `.ts` file - direct SDK calls, function wrappers, variables, ternaries, cross-file propagation all apply:
 
 ```vue
 <script setup lang="ts">
@@ -66,9 +66,9 @@ tracker.track("checkout.started");
 </script>
 ```
 
-`<script>` + `<script setup>` in the same file are merged in source order. `defineProps`/`defineEmits`/`defineExpose`/`defineOptions`/`withDefaults` pass through untouched.
+`<script>` + `<script setup>` in the same file are merged in source order. `defineEmits`/`defineExpose`/`defineOptions` pass through untouched; a `defineProps` (alone or inside `withDefaults`) becomes the parameter of the component, see [Props of a component](#props-of-a-component-whatever-they-are-called).
 
-### `<template>` — literal event attributes
+### `<template>` - literal event attributes
 
 ```vue
 <template>
@@ -76,7 +76,7 @@ tracker.track("checkout.started");
 </template>
 ```
 
-### `<template>` — dynamic event attributes
+### `<template>` - dynamic event attributes
 
 ```vue
 <template>
@@ -152,7 +152,7 @@ A `<template lang="pug">` (or `jade`, `haml`, `slm`) is not HTML markup and is n
 
 ## Nuxt
 
-Nuxt pages, layouts, and components are ordinary `.vue` SFCs — parsed identically, no extra configuration needed.
+Nuxt pages, layouts, and components are ordinary `.vue` SFCs - parsed identically, no extra configuration needed.
 
 Composables auto-imported without an explicit `import` statement (Nuxt's own composables, or your own from `composables/`/`utils/`) are intended to resolve **once the project has run `nuxt prepare`/`nuxt dev`** (so `.nuxt/` exists and is wired into `tsconfig.json` - the CLI analyzes the project's real `tsconfig.json`, so Nuxt's generated ambient types are visible to it like any other TypeScript project). The host CLI's resolver understands the `declare const x: typeof import("./module")["name"]` shape Nuxt/`unplugin-auto-import` generate for these bindings (covered by a unit test with a hand-written fixture of that ambient shape, and verified manually end to end on a real Nuxt 3 project: after `nuxt prepare`, calls to an auto-imported composable that wraps `track()` were detected with no explicit `import`; without `.nuxt/` the same project yields no events). The end-to-end check is manual, not part of the automated test suite.
 
@@ -160,7 +160,7 @@ Composables auto-imported without an explicit `import` statement (Nuxt's own com
 
 ## Configuration
 
-No plugin-specific config — it activates purely by being listed in `eventra.json`'s `plugins` array (see [Installation](#installation)).
+No plugin-specific config - it activates purely by being listed in `eventra.json`'s `plugins` array (see [Installation](#installation)).
 
 ---
 
@@ -181,7 +181,7 @@ export interface CliPluginVue {
 }
 ```
 
-No dependency on `@eventra_dev/eventra-cli` - the CLI adapts this shape internally. `.vue` → one virtual `.vue.ts` module (compiled script content, then a function wrapping synthetic calls for every template `event="..."` binding and the handlers, interpolations and directive expressions copied from the template, under a `// --- vue template (auto-generated) ---` comment the CLI uses to tell generated code from your own lines). `staticSinks` describes those synthetic calls; the CLI builds its own sink detector from them. See [`@eventra_dev/eventra-cli`'s plugin docs](https://www.npmjs.com/package/@eventra_dev/eventra-cli#plugin-contract-for-authors) for the full external-plugin contract.
+No dependency on `@eventra_dev/eventra-cli` - the CLI adapts this shape internally. `.vue` → one virtual `.vue.ts` module (`.vue.tsx` when a script is `lang="tsx"` or `lang="jsx"`; compiled script content, then a function wrapping synthetic calls for every template `event="..."` binding and the handlers, interpolations and directive expressions copied from the template, under a `// --- vue template (auto-generated) ---` comment the CLI uses to tell generated code from your own lines). `staticSinks` describes those synthetic calls; the CLI builds its own sink detector from them. See [`@eventra_dev/eventra-cli`'s plugin docs](https://www.npmjs.com/package/@eventra_dev/eventra-cli#plugin-contract-for-authors) for the full external-plugin contract.
 
 ---
 
@@ -201,9 +201,9 @@ No dependency on `@eventra_dev/eventra-cli` - the CLI adapts this shape internal
 | Area | Covers |
 |---|---|
 | SFC parsing | Script + script-setup merge order, comment safety, `src=` external files |
-| Template — literal | Nested elements, `v-if`/`v-for`, slots, multiple template roots |
-| Template — dynamic | Raw expression passthrough, resolution through the merged script scope |
-| Script-setup macros | All five compiler macros (`defineProps`/`defineEmits`/`defineExpose`/`defineOptions`/`withDefaults`) pass through without special-casing |
+| Template - literal | Nested elements, `v-if`/`v-for`, slots, multiple template roots |
+| Template - dynamic | Raw expression passthrough, resolution through the merged script scope |
+| Script-setup macros | `defineEmits`/`defineExpose`/`defineOptions` pass through; `defineProps` and `withDefaults` become the component's props |
 | Component props | `defineProps` in every spelling, props read through an object, a destructuring and bare template names, child components called with their props, name matching of tags to imports |
 | Virtual module output | Single combined `.vue.ts`, export stub when script/template are empty |
 | Plugin contract | `match()`, `includeGlobs`, `staticSinks`, `transform()` |
