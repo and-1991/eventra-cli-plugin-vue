@@ -4,6 +4,7 @@ import path from "node:path";
 import { parse as parseSfc } from "@vue/compiler-sfc";
 import { scriptBindings, wrapOptionsApi, wrapScriptSetup } from "./component";
 import { firstContentLine, placeBlocks } from "./layout";
+import { nuxtComponentFile } from "./nuxt";
 import { parse as parseTemplate } from "@vue/compiler-dom";
 import { NodeTypes } from "@vue/compiler-core";
 import type {
@@ -108,11 +109,15 @@ const V_FOR_SOURCE = /\s(?:in|of)\s+([\s\S]+)$/;
 // `v-slot` (a parameter list), `v-pre` and `v-cloak` hold no expression
 const CODE_DIRECTIVES = new Set(["on", "bind", "if", "else-if", "show", "html", "text", "model", "memo"]);
 
+/** The attributes read as an event name when the host CLI names none (a CLI older than `eventAttributes`). */
+export const DEFAULT_EVENT_ATTRIBUTES: readonly string[] = ["event"];
+
 function collectEventBindings(
   root: RootNode,
   out: TemplateEventBinding[],
   handlers: TemplateHandler[],
   usages: TemplateComponentUsage[],
+  eventAttributes: ReadonlySet<string>,
 ): void {
   function visitChildren(children: readonly TemplateChildNode[]): void {
     for (const child of children) {
@@ -144,7 +149,7 @@ function collectEventBindings(
 
   function visitElementProps(props: readonly (AttributeNode | DirectiveNode)[]): void {
     for (const prop of props) {
-      if (prop.type === NodeTypes.ATTRIBUTE && prop.name === "event") {
+      if (prop.type === NodeTypes.ATTRIBUTE && eventAttributes.has(prop.name)) {
         const value = prop.value?.content.trim();
         if (value) {
           out.push({ kind: "literal", value });
@@ -156,7 +161,7 @@ function collectEventBindings(
         prop.name === "bind" &&
         prop.arg?.type === NodeTypes.SIMPLE_EXPRESSION &&
         prop.arg.isStatic &&
-        prop.arg.content === "event" &&
+        eventAttributes.has(prop.arg.content) &&
         prop.exp?.type === NodeTypes.SIMPLE_EXPRESSION
       ) {
         const expr = prop.exp.content.trim();
@@ -204,7 +209,8 @@ function collectEventBindings(
 }
 
 /** Parse a Vue SFC via the real `@vue/compiler-sfc` parser (handles comments, `src=`, malformed markup, etc). */
-export function parseVueSfc(source: string, filePath: string): ParsedVueSfc {
+export function parseVueSfc(source: string, filePath: string, eventAttributes: readonly string[] = DEFAULT_EVENT_ATTRIBUTES): ParsedVueSfc {
+  const attributes = new Set(eventAttributes);
   const { descriptor, errors } = parseSfc(source, { filename: filePath });
 
   const scripts: VueScriptBlock[] = [];
@@ -233,7 +239,7 @@ export function parseVueSfc(source: string, filePath: string): ParsedVueSfc {
   if (template?.src) srcFiles.push(resolveSrc(template.src));
   if (template) {
     if (template.ast) {
-      collectEventBindings(template.ast, templateEvents, templateHandlers, componentUsages);
+      collectEventBindings(template.ast, templateEvents, templateHandlers, componentUsages, attributes);
     } else {
       // @vue/compiler-sfc only ever leaves `ast` unset when `src` is set
       // (external template file) - the `else` here is a defensive fallback,
@@ -243,7 +249,7 @@ export function parseVueSfc(source: string, filePath: string): ParsedVueSfc {
         const external = readSrcFile(filePath, template.src);
         if (external === null) missingSrc.push(template.src);
         if (external) {
-          collectEventBindings(parseTemplate(external), templateEvents, templateHandlers, componentUsages);
+          collectEventBindings(parseTemplate(external), templateEvents, templateHandlers, componentUsages, attributes);
         }
       }
     }
@@ -324,7 +330,7 @@ export function buildScriptModule(parsed: ParsedVueSfc, filePath = ""): string {
     parts.push(placeBlocks(scripts, noCheck ? "// @ts-nocheck" : undefined));
   }
 
-  const usages = componentCalls(parsed.componentUsages ?? [], bindings.components);
+  const { calls: usages, imports } = componentCalls(parsed.componentUsages ?? [], bindings.components, filePath);
   if (parsed.templateEvents.length > 0 || parsed.templateHandlers.length > 0 || usages.length > 0) {
     const marker = "// --- vue template (auto-generated) ---";
     const body = [
@@ -349,6 +355,8 @@ export function buildScriptModule(parsed: ParsedVueSfc, filePath = ""): string {
   } else if (component) {
     parts[0] = `${parts[0]}\n}\nexport default ${component};`;
   }
+  // after the code, so its lines keep their place; an import is read wherever it stands at the top level
+  if (imports.length > 0) parts.push(imports.join("\n"));
 
   return `${parts.join("\n\n")}\n`;
 }
@@ -366,14 +374,27 @@ const KEY = /^[A-Za-z_$][\w$]*$/;
 /**
  * A use of an imported component in the template is a call of that component with its props object:
  * `<Button track="x" :label="text" />` is `Button({ track: "x", label: (text) })`. The tag is matched to
- * the import the way Vue does (`Button`, `button`, `my-button` for `MyButton`).
+ * the import the way Vue does (`Button`, `button`, `my-button` for `MyButton`). In a Nuxt project a tag with
+ * no import is matched to the component Nuxt registers for it (see `nuxt.ts`), which is imported here.
  */
-function componentCalls(usages: readonly TemplateComponentUsage[], components: readonly string[]): string[] {
+function componentCalls(usages: readonly TemplateComponentUsage[], components: readonly string[], filePath: string): { calls: string[]; imports: string[] } {
   const calls: string[] = [];
+  const imports: string[] = [];
+  const nuxtNames = new Map<string, string>();
   for (const usage of usages) {
     const camel = usage.tag.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
     const pascal = camel.charAt(0).toUpperCase() + camel.slice(1);
-    const binding = [usage.tag, camel, pascal].find((candidate) => components.includes(candidate));
+    let binding = [usage.tag, camel, pascal].find((candidate) => components.includes(candidate));
+    const file = binding || !filePath ? null : nuxtComponentFile(usage.tag, filePath);
+    if (file && path.resolve(file) !== path.resolve(filePath)) {
+      binding = nuxtNames.get(file);
+      if (!binding) {
+        binding = `__eventraNuxt${nuxtNames.size}`;
+        nuxtNames.set(file, binding);
+        const relative = path.relative(path.dirname(filePath), file).split(path.sep).join("/");
+        imports.push(`import ${binding} from ${JSON.stringify(relative.startsWith(".") ? relative : `./${relative}`)};`);
+      }
+    }
     if (!binding) continue;
     const props = usage.props.map((prop) => {
       if (prop.kind === "spread") return `...(${prop.value}\n)`;
@@ -382,7 +403,7 @@ function componentCalls(usages: readonly TemplateComponentUsage[], components: r
     });
     calls.push(`  ${binding}({ ${props.join(", ")} });`);
   }
-  return calls;
+  return { calls, imports };
 }
 
 /**

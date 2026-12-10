@@ -32,7 +32,7 @@ const EMPTY_SFC_ERROR = /^At least one <template> or <script> is required/;
 export async function transformVueSfc(
   input: CliPluginTransformInput,
 ): Promise<CliPluginTransformResult> {
-  const parsed = parseVueSfc(input.source, input.path);
+  const parsed = parseVueSfc(input.source, input.path, input.eventAttributes);
 
   // A file with no <template>/<script> (empty or style-only) is a valid
   // zero-event component, not a parse failure.
