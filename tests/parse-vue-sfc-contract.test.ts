@@ -172,6 +172,8 @@ describe("buildScriptModule: exact text", () => {
         `  ${CALLEE}(name);`,
         "}",
         "",
+        "export {}",
+        "",
       ].join("\n"),
     );
   });

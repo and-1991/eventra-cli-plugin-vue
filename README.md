@@ -136,7 +136,7 @@ import Button from './Button.vue'
 - An Options API component whose `export default` is not the last statement of its `<script>`, whose `props` is not written out in the object (`props: sharedProps`), or whose `this` is read inside a nested `function` (an arrow keeps it). A component with `props: [...]` or `props: { ... }` and `this.x` in its methods is followed, with or without `defineComponent`.
 - `v-bind="obj"` when `obj` is not an object the analysis can see into (a call, a parameter of the page); an object written out or held in a `const` is read, in its place among the props.
 - Components registered by name instead of imported, and dynamic components (`<component :is="X">`).
-- Nuxt auto-imported components from folders other than `components/` and `app/components/`, or with a prefix set in `nuxt.config` (`components: [{ path, prefix }]`): the config is not read.
+- Nuxt auto-imported components from folders other than `components/` and `app/components/`, or with a prefix set in `nuxt.config` (`components: [{ path, prefix }]`), before `nuxt prepare` (or `nuxt dev`) has written `.nuxt/components.d.ts`. The config itself is not read; when it sets `components` and the list is missing, the CLI prints a note naming the tags it could not place.
 - A component whose normal `<script>` has its own `export default`, an `export` other than a type in `<script setup>`, an import after other code, or a `src=` script.
 
 A value the CLI cannot resolve to a plain string (a `v-for` variable, a prop of the page itself) is listed under "Dynamic event names" instead of becoming an event, with the reason (`env`, `variable`, `template`, `call`, `expression`). The tracking call inside the component itself is listed apart, under "Inside a wrapper", because what it tracks is whatever each caller passes; the callers that pass a literal are still found.
@@ -157,7 +157,7 @@ A `<template lang="pug">` (or `jade`, `haml`, `slm`) is not HTML markup and is n
 
 Nuxt pages, layouts, and components are ordinary `.vue` SFCs - parsed identically, no extra configuration needed.
 
-Components used with no `import` (`<BaseButton>` for `components/base/Button.vue`) are matched to their file the way Nuxt names them: the folders and the file name in PascalCase (a folder name the file name already starts with is written once, so `components/base/BaseButton.vue` is `BaseButton` too), `index.vue` named after its folder, the kebab-case form (`<base-button>`) and the `Lazy` prefix. The plugin looks in `components/` and `app/components/` (Nuxt 4) next to the nearest `nuxt.config`; an explicit `import` of the same name wins. Props passed to them are followed like those of an imported component.
+Components used with no `import` (`<BaseButton>` for `components/base/Button.vue`) are matched to their file the way Nuxt names them: the folders and the file name in PascalCase (a folder name the file name already starts with is written once, so `components/base/BaseButton.vue` is `BaseButton` too), `index.vue` named after its folder, the kebab-case form (`<base-button>`) and the `Lazy` prefix. The plugin looks in `components/` and `app/components/` (Nuxt 4) next to the nearest `nuxt.config`; an explicit `import` of the same name wins. Once the project has run `nuxt prepare` (or `nuxt dev`), the list Nuxt writes to `.nuxt/components.d.ts` is read first, so components from custom `components` dirs and with a prefix from `nuxt.config` are found too (components of packages in `node_modules` are left out). Props passed to them are followed like those of an imported component.
 
 Composables auto-imported without an explicit `import` statement (Nuxt's own composables, or your own from `composables/`/`utils/`) are intended to resolve **once the project has run `nuxt prepare`/`nuxt dev`** (so `.nuxt/` exists and is wired into `tsconfig.json` - the CLI analyzes the project's real `tsconfig.json`, so Nuxt's generated ambient types are visible to it like any other TypeScript project). The host CLI's resolver understands the `declare const x: typeof import("./module")["name"]` shape Nuxt/`unplugin-auto-import` generate for these bindings (covered by a unit test with a hand-written fixture of that ambient shape, and verified manually end to end on a real Nuxt 3 project: after `nuxt prepare`, calls to an auto-imported composable that wraps `track()` were detected with no explicit `import`; without `.nuxt/` the same project yields no events). The end-to-end check is manual, not part of the automated test suite.
 
@@ -201,7 +201,7 @@ No dependency on `@eventra_dev/eventra-cli` - the CLI adapts this shape internal
 
 **100% statement/branch/function/line coverage** (v8 provider, `pnpm test:coverage`), enforced via a `coverage.thresholds` block in `vitest.config.ts`.
 
-**178 unit tests** (vitest), covering:
+**187 unit tests** (vitest), covering:
 
 | Area | Covers |
 |---|---|
@@ -210,8 +210,8 @@ No dependency on `@eventra_dev/eventra-cli` - the CLI adapts this shape internal
 | Template - dynamic | Raw expression passthrough, resolution through the merged script scope |
 | Script-setup macros | `defineEmits`/`defineExpose`/`defineOptions` pass through; `defineProps` and `withDefaults` become the component's props |
 | Component props | `defineProps` in every spelling, props read through an object, a destructuring and bare template names, child components called with their props, name matching of tags to imports |
-| Virtual module output | Single combined `.vue.ts`, export stub when script/template are empty |
-| Nuxt components | Names built from the path as Nuxt does (folders, a repeated prefix, `index.vue`), PascalCase, kebab-case and `Lazy` tags, `components/` and `app/components/`, nothing outside a Nuxt project or for an HTML tag, an explicit import first |
+| Virtual module output | Single combined `.vue.ts`, export stub when script/template are empty; always a module, so two components with the same top-level name (`const e`) each keep their own |
+| Nuxt components | Names built from the path as Nuxt does (folders, a repeated prefix, `index.vue`), PascalCase, kebab-case and `Lazy` tags, `components/` and `app/components/`, the list in `.nuxt/components.d.ts` (Nuxt 3 and 4 forms, custom dirs and prefixes, packages and missing files left out), the note when `nuxt.config` sets `components` and the list is missing, nothing outside a Nuxt project or for an HTML tag, an explicit import first |
 | Named attributes | `data-track` read like `event`, literal and bound, when the CLI names it; only `event` when it does not |
 | Plugin contract | `match()`, `includeGlobs`, `staticSinks`, `transform()` |
 

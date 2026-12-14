@@ -4,7 +4,7 @@ import path from "node:path";
 import { parse as parseSfc } from "@vue/compiler-sfc";
 import { scriptBindings, wrapOptionsApi, wrapScriptSetup } from "./component";
 import { firstContentLine, placeBlocks } from "./layout";
-import { nuxtComponentFile } from "./nuxt";
+import { nuxtComponentFile, nuxtUnfoundNote } from "./nuxt";
 import { parse as parseTemplate } from "@vue/compiler-dom";
 import { NodeTypes } from "@vue/compiler-core";
 import type {
@@ -357,6 +357,10 @@ export function buildScriptModule(parsed: ParsedVueSfc, filePath = ""): string {
   }
   // after the code, so its lines keep their place; an import is read wherever it stands at the top level
   if (imports.length > 0) parts.push(imports.join("\n"));
+  // Always a module: a `<script>` with no `import` or `export` would otherwise make a global script, and two
+  // components declaring the same top-level name (`const e`) would share it, so the second one's template read
+  // the first one's value and its event was lost. A component wrapped in a function already ends in `export default`. Last, so the script keeps its line numbers.
+  if (scripts.length > 0 && !component) parts.push("export {}");
 
   return `${parts.join("\n\n")}\n`;
 }
@@ -377,9 +381,10 @@ const KEY = /^[A-Za-z_$][\w$]*$/;
  * the import the way Vue does (`Button`, `button`, `my-button` for `MyButton`). In a Nuxt project a tag with
  * no import is matched to the component Nuxt registers for it (see `nuxt.ts`), which is imported here.
  */
-function componentCalls(usages: readonly TemplateComponentUsage[], components: readonly string[], filePath: string): { calls: string[]; imports: string[] } {
+function componentCalls(usages: readonly TemplateComponentUsage[], components: readonly string[], filePath: string): { calls: string[]; imports: string[]; unfound: string[] } {
   const calls: string[] = [];
   const imports: string[] = [];
+  const unfound: string[] = [];
   const nuxtNames = new Map<string, string>();
   for (const usage of usages) {
     const camel = usage.tag.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
@@ -395,7 +400,10 @@ function componentCalls(usages: readonly TemplateComponentUsage[], components: r
         imports.push(`import ${binding} from ${JSON.stringify(relative.startsWith(".") ? relative : `./${relative}`)};`);
       }
     }
-    if (!binding) continue;
+    if (!binding) {
+      unfound.push(usage.tag);
+      continue;
+    }
     const props = usage.props.map((prop) => {
       if (prop.kind === "spread") return `...(${prop.value}\n)`;
       const key = KEY.test(prop.name) ? prop.name : `"${escapeString(prop.name)}"`;
@@ -403,7 +411,14 @@ function componentCalls(usages: readonly TemplateComponentUsage[], components: r
     });
     calls.push(`  ${binding}({ ${props.join(", ")} });`);
   }
-  return { calls, imports };
+  return { calls, imports, unfound };
+}
+
+/** A note for the scan when Nuxt components of this file may be missed (see `nuxtUnfoundNote`), or null. */
+export function nuxtComponentsNote(parsed: ParsedVueSfc, filePath: string): string | null {
+  if (!filePath || (parsed.componentUsages ?? []).length === 0) return null;
+  const { unfound } = componentCalls(parsed.componentUsages ?? [], scriptBindings(parsed.scripts).components, filePath);
+  return nuxtUnfoundNote(unfound, filePath);
 }
 
 /**

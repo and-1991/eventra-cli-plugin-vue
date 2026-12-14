@@ -1,4 +1,4 @@
-import { buildScriptModule, parseVueSfc, scriptVirtualPath } from "./parse-vue-sfc";
+import { buildScriptModule, nuxtComponentsNote, parseVueSfc, scriptVirtualPath } from "./parse-vue-sfc";
 import type { CliPluginTransformInput, CliPluginTransformResult } from "./types";
 
 const TEMPLATE_TAG = /<template\b/gi;
@@ -53,6 +53,8 @@ export async function transformVueSfc(
   const notes = language ? [`<template lang="${language}"> is not read: events written in it are not in the scan (script events are).`] : [];
   // a linked file that is not there is not an error (it may be generated), but nothing of it is in the scan
   for (const src of parsed.missingSrc) notes.push(`"${src}" was not found: what it holds is not in the scan.`);
+  const nuxtNote = nuxtComponentsNote(parsed, input.path);
+  if (nuxtNote) notes.push(nuxtNote);
 
   return {
     ...(notes.length > 0 ? { notes } : {}),
